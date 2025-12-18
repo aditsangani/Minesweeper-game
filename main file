@@ -1,0 +1,963 @@
+#include <iostream>
+#include <string>
+#include <random>
+#include <utility>
+#include <optional>
+#include <algorithm>
+#include <fstream>
+#include <vector>
+#include <chrono>
+#include <SFML/Graphics.hpp>
+
+using namespace std;
+
+//Gotta start with tile since the whole board is made of them
+struct Tile {
+    int value;
+    bool flag;
+    bool mine;
+    bool shown;
+
+    Tile() {
+        value = 0;
+        flag = false;
+        mine = false;
+        shown = false;
+    }
+};
+
+//I check if position is beyond the boundaries
+bool is_valid(int row, int column, int max_row, int max_column) {
+    if (row < 0 || row >= max_row) {
+        return false;
+    }
+    if (column < 0 || column >= max_column) {
+        return false;
+    }
+    return true;
+
+}
+
+
+
+//Checks all 8 surrounding tiles at max to see the mines
+void check_surrounding(vector<vector<Tile>>& grid, int rows, int columns) {
+    for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < columns; j++) {
+            if (grid[i][j].mine)
+                continue;
+
+            int count = 0;
+            for (int row_off = -1; row_off <= 1; row_off++) {
+                for (int col_off = -1; col_off <= 1; col_off++) {
+                    if (row_off == 0 && col_off == 0)
+                        continue;
+
+                    int nr = i + row_off;
+                    int nc = j + col_off;
+                    if (is_valid(nr, nc, rows, columns) && grid[nr][nc].mine)
+                        count++;
+                }
+            }
+            grid[i][j].value = count;
+        }
+    }
+}
+
+//Creates the mines
+void markingMinesOnBoard(vector< vector<Tile>>& board, int rows, int cols, int num_mines) {
+    int placed_mines = 0;
+    while (placed_mines < num_mines) {
+        int random_row = rand() % rows;
+        int random_col = rand() % cols;
+        if (!board[random_row][random_col].mine) {
+            board[random_row][random_col].mine = true;
+            board[random_row][random_col].value = -1;
+            placed_mines++;
+        }
+    }
+}
+
+//setting position up
+void setText(sf::Text& txt, float x, float y) {
+    sf::FloatRect rect = txt.getLocalBounds();
+
+    sf::Vector2f origin( rect.position.x + rect.size.x / 2.0f, rect.position.y + rect.size.y / 2.0f);
+    txt.setOrigin(origin);
+    txt.setPosition(sf::Vector2f(x, y));
+}
+
+//This will be my recursive function
+void reveal(vector< vector<Tile>>& board, int max_r, int max_c, int r, int c, int& tile_count) {
+    //Base case for reveal
+    if (!is_valid(r, c, max_r, max_c) || board[r][c].shown || board[r][c].mine || board[r][c].flag) {
+        return;
+    }
+
+    board[r][c].shown = true;
+    tile_count++;
+
+    if (board[r][c].value > 0) {
+        return;
+    }
+
+    if (board[r][c].value == 0) {
+        for (int changed_row = -1; changed_row <= 1; changed_row++) {
+            for (int changed_column = -1; changed_column <= 1; changed_column++) {
+                if (changed_row == 0 && changed_column == 0) {
+                    continue;
+                }
+                reveal(board, max_r, max_c, r + changed_row, c + changed_column, tile_count);
+            }
+        }
+    }
+}
+
+
+//For the leaderboard
+void show_scores(int window_width, int window_height, const string& player_name) {
+    sf::RenderWindow score_window(sf::VideoMode({static_cast<unsigned int>(window_width), static_cast<unsigned int>(window_height)}),"Minesweeper");
+
+    sf::Font font;
+    if (!font.openFromFile("files/font.ttf")) {
+        return;
+    }
+
+      vector<pair<int,string>> entries;
+      ifstream score_file("files/leaderboard.txt");
+      string line;
+
+    while (getline(score_file, line)) {
+
+        //Splitting comma and time up for the leaderboard window
+        int comma_pos = (int)line.find(',');
+        //cout << "working" << endl;
+        if (comma_pos != string::npos) {
+              string time_str = line.substr(0, comma_pos);
+              string name_str = line.substr(comma_pos + 2);
+
+
+
+            //Find exact colon position
+            int colon_pos = (int)time_str.find(':');
+            if (colon_pos != string::npos) {
+                int mins = stoi(time_str.substr(0, colon_pos));
+                int secs = stoi(time_str.substr(colon_pos + 1));
+                int total_seconds = mins * 60 + secs;
+                entries.push_back(make_pair(total_seconds,name_str));
+            }
+        }
+    }
+    score_file.close();
+
+    sort(entries.begin(), entries.end());
+
+    string display_string;
+    int max_lines = (int)entries.size();
+
+    //Can not put more than 5 people
+    if (max_lines > 5) {
+        max_lines = 5;
+    }
+
+
+
+    for (int i = 0; i < max_lines; i++) {
+        int entry_number = i + 1;
+        int total_secs = entries[i].first;
+        string name = entries[i].second;
+
+        int mins = total_secs / 60;
+        int secs = total_secs % 60;
+
+        string time_format;
+
+        if (mins < 10) {
+            time_format += '0';
+        }
+        time_format += to_string(mins);
+        time_format += ':';
+        if (secs < 10) {
+            time_format += '0';
+        }
+        time_format+=to_string(secs);
+
+        display_string+=to_string(entry_number);
+        display_string+='\t';
+        display_string+= time_format;
+        display_string+= '\t';
+        display_string+= name;
+        display_string+= '\n';
+    }
+
+
+    sf::Text title(font, "LEADERBOARD");
+    title.setCharacterSize(20);
+    title.setStyle(sf::Text::Underlined | sf::Text::Bold);
+    title.setFillColor(sf::Color::White);
+    setText(title, window_width / 2.0f, (window_width / 2.0f) - 120.0f);
+
+    sf::Text score_text(font);
+    score_text.setCharacterSize(18);
+    score_text.setStyle(sf::Text::Bold);
+    score_text.setFillColor(sf::Color::White);
+    score_text.setString(display_string);
+    setText(score_text, window_width / 2.0f, (window_width / 2.0f) + 20.0f);
+
+
+
+    //Opens the leaderboard window staying there.
+    while (score_window.isOpen()) {
+        while (true) {
+              optional<sf::Event> event = score_window.pollEvent();
+            if (!event.has_value()) {
+                break;
+            }
+
+            if (event->is<sf::Event::Closed>()) {
+                score_window.close();
+            }
+        }
+
+        score_window.clear(sf::Color::Blue);
+        score_window.draw(title);
+        score_window.draw(score_text);
+        score_window.display();
+    }
+}
+
+
+
+void play(int win_w, int win_h, int rows, int cols, int mines_total, const string& player_name) {
+    sf::RenderWindow game_win(sf::VideoMode({static_cast<unsigned>(win_w), static_cast<unsigned>(win_h)}), "Minesweeper");
+
+    sf::Font font;
+    if (!font.openFromFile("files/font.ttf")) {
+        return;
+    }
+    //Loading images now
+    sf::Texture happy_face;
+    happy_face.loadFromFile("files/images/face_happy.png");
+    sf::Texture lose_face;
+    lose_face.loadFromFile("files/images/face_lose.png");
+    sf::Texture win_face;
+    win_face.loadFromFile("files/images/face_win.png");
+    sf::Texture tile_hidden;
+    tile_hidden.loadFromFile("files/images/tile_hidden.png");
+    sf::Texture tile_revealed;
+    tile_revealed.loadFromFile("files/images/tile_revealed.png");
+    sf::Texture flag;
+    flag.loadFromFile("files/images/flag.png");
+    sf::Texture mine_tex;
+    mine_tex.loadFromFile("files/images/mine.png");
+
+
+
+
+
+
+
+
+
+
+
+
+
+    //Buttons loading
+    sf::Texture board_pic;
+    board_pic.loadFromFile("files/images/leaderboard.png");
+    sf::Texture digits;
+    digits.loadFromFile("files/images/digits.png");
+    sf::Texture debug_pic;
+    debug_pic.loadFromFile("files/images/debug.png");
+    sf::Texture pause_pic;
+    pause_pic.loadFromFile("files/images/pause.png");
+    sf::Texture play_pic;
+    play_pic.loadFromFile("files/images/play.png");
+
+    vector<sf::Texture> num_textures(9);
+    num_textures[1].loadFromFile("files/images/number_1.png");
+    num_textures[2].loadFromFile("files/images/number_2.png");
+    num_textures[3].loadFromFile("files/images/number_3.png");
+    num_textures[4].loadFromFile("files/images/number_4.png");
+    num_textures[5].loadFromFile("files/images/number_5.png");
+    num_textures[6].loadFromFile("files/images/number_6.png");
+    num_textures[7].loadFromFile("files/images/number_7.png");
+    num_textures[8].loadFromFile("files/images/number_8.png");
+
+    //Naming all the different spirtes
+    sf::Sprite flag_sprite(flag);
+    sf::Sprite mine_sprite(mine_tex);
+    sf::Sprite pause_play_sprite(pause_pic);
+    sf::Sprite board_sprite(board_pic);
+    sf::Sprite face_sprite(happy_face);
+    sf::Sprite debug_sprite(debug_pic);
+
+
+
+    //Putting all the different buttons positions
+    face_sprite.setPosition({((cols / 2.0f) * 32.0f) - 32.0f,32.0f* (rows + 0.5f)});
+    debug_sprite.setPosition({(cols * 32.0f) - 304.0f,32.0f *(rows + 0.5f)});
+    pause_play_sprite.setPosition({(cols * 32.0f) - 240.0f,32.0f * (rows + 0.5f)});
+    board_sprite.setPosition({(cols * 32.0f) - 176.0f,32.0f *(rows + 0.5f)});
+
+    //Have the different game_board stuff
+    vector<vector<Tile>> game_board(rows,vector<Tile>(cols));
+    markingMinesOnBoard(game_board, rows, cols, mines_total);
+    check_surrounding(game_board, rows,cols);
+
+    //actual game variables finaly
+    int flags_count= 0;
+    bool lost= false;
+    bool won = false;
+    bool paused =false;
+    bool debug_on = false;
+    bool timer_stopped= false;
+    int shown_count= 0;
+
+    using clock_t =chrono::steady_clock;
+    auto start_time = clock_t::now();
+    chrono::seconds paused_duration{0};
+    auto pause_start_time = clock_t::now();
+    int secs_elapsed = 0;
+
+    //Setting up my sprites
+    sf::Sprite tile_s(tile_hidden);
+    sf::Sprite num_s(num_textures[1]);
+
+    while (game_win.isOpen()) {
+        while (const optional event = game_win.pollEvent()) {
+            if (event->is<sf::Event::Closed>()) {
+                game_win.close();
+            }
+
+            if (const auto* mouse = event->getIf<sf::Event::MouseButtonPressed>()) {
+                // Don't need a flag
+
+                int mouseX = mouse->position.x;
+                int mouseY = mouse->position.y;
+
+                if (mouseY < 32 * rows && !won && !lost && !paused) {
+                    int column = mouseX / 32;
+                    int row = mouseY / 32;
+
+                    if (is_valid(row, column, rows, cols)) {
+                        Tile& tile = game_board[row][column];
+
+                        //game logic for clicking mine or no
+                        if (mouse->button == sf::Mouse::Button::Left) {
+                            if (!(tile.flag || tile.shown)) {
+                                if (tile.mine) {
+                                    tile.shown = true;
+                                    lost = true;
+                                    timer_stopped = true;
+                                    pause_start_time = clock_t::now();
+
+
+                                }  else {reveal(game_board,rows, cols, row, column, shown_count);}
+                            }
+                            //Putting our flags and updating count for the sprite
+                        } else if (mouse->button ==sf::Mouse::Button::Right) {
+                            if (!tile.shown) {
+                                if (!tile.flag) {
+                                    tile.flag = true;
+                                    flags_count++;
+                                } else {
+                                    tile.flag = false;
+                                    flags_count--;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!lost && (rows*cols-mines_total == shown_count)) {
+                        won = true;
+                        timer_stopped = true;
+                        pause_start_time = clock_t::now();
+
+                        //When i win, flags will go everywhere on the mines
+                        for (int r = 0; r < rows; r++) {
+                            for (int c = 0; c < cols; ++c) {
+                                if (game_board[r][c].mine && !game_board[r][c].flag) {
+                                    game_board[r][c].flag = true;
+                                    flags_count++;
+                                }
+                            }
+                        }
+
+                        vector<pair<int, string>> scores;
+                        ifstream scores_in("files/leaderboard.txt");
+                        string score_line;
+
+                        while (getline(scores_in, score_line)) {
+                            int comma_i = static_cast<int>(score_line.find(','));
+                            if (comma_i != string::npos) {
+                                string time_part = score_line.substr(0, comma_i);
+                                string name_part = score_line.substr(comma_i + 2);
+
+                                int colon_i = static_cast<int>(time_part.find(':'));
+                                if (colon_i != string::npos) {
+                                    //first part
+                                    string minute_string = time_part.substr(0, colon_i);
+                                    //second part
+                                    string second_string = time_part.substr(colon_i + 1);
+
+
+                                    int minute_int = stoi(minute_string);
+                                    int second_int = stoi(second_string);
+                                    int total_seconds = minute_int * 60 + second_int;
+
+                                    scores.push_back({ total_seconds, name_part });
+                                }
+                            }
+                        }
+                        scores_in.close();
+
+                        scores.push_back({secs_elapsed, player_name});
+                        sort(scores.begin(), scores.end());
+
+                        ofstream scores_out("files/leaderboard.txt");
+                        for (int i = 0; i <  min(static_cast<int>(scores.size()), 5); ++i) {
+                            int time_s = scores[i].first;
+                            string name = scores[i].second;
+
+                            int min = time_s / 60;
+                            int sec = time_s % 60;
+
+                            string time_output;
+                            if (min < 10) time_output += '0';
+                            time_output +=  to_string(min);
+                            time_output += ':';
+                            if (sec < 10) time_output += '0';
+                            time_output += to_string(sec);
+
+                            string out_name = name;
+                            if (name == player_name && time_s == secs_elapsed) {
+                                out_name += '*';
+                            }
+
+                            scores_out << time_output << ", " << out_name << '\n';
+                        }
+                        scores_out.close();
+                    }
+                }
+
+                if (mouseY >= 32 * rows) {
+                    if (mouseX > (((cols / 2.0f) * 32) - 32) && mouseX < (((cols / 2.0f) * 32) - 32) + 64) {
+
+                        shown_count = 0;
+                        won = false;
+                        lost = false;
+                        timer_stopped = false;
+                        paused = false;
+                        flags_count = 0;
+
+                        //Clicked within the grid
+                        for (int i = 0; i < rows; i++) {
+                            for (int j = 0; j < cols; j++) {
+                                game_board[i][j] = Tile();
+                            }
+                        }
+                        markingMinesOnBoard(game_board, rows, cols, mines_total);
+                        check_surrounding(game_board, rows, cols);
+
+                        secs_elapsed = 0;
+                        paused_duration= chrono::seconds(0);
+                        start_time = clock_t::now();
+                    }
+
+
+                    if (!won && !lost) {
+                        if (mouseX > (cols * 32 - 304) && mouseX < (cols * 32 - 304) + 64) {
+                            debug_on = !debug_on;
+                        }
+                        if (mouseX > (cols * 32 - 240) && mouseX < (cols * 32 - 240) + 64) {
+                            paused = !paused;
+                            if (paused) {
+                                pause_start_time = clock_t::now();
+                                timer_stopped = true;
+                            } else {
+                                paused_duration +=  chrono::duration_cast< chrono::seconds>(clock_t::now() - pause_start_time);
+                                timer_stopped = false;
+                            }
+                        }
+                    }
+
+                    if (mouseX > (cols * 32 - 176) && mouseX < (cols * 32 - 176) + 64) {
+                        // Leaderboard button handler
+                        bool toggledPause = false;
+
+
+
+
+
+
+
+                        if (!paused && !(won || lost)) {
+                            paused = true;
+                            timer_stopped = true;
+                            pause_start_time = clock_t::now();
+                            toggledPause = true;
+                        }
+
+
+                        //Keep the seconds within these boundaries. Do not want it to go out of bounds.
+                        int current_secs_elapsed = secs_elapsed;
+                        if (!timer_stopped) {
+                            current_secs_elapsed =  chrono::duration_cast< chrono::seconds>(clock_t::now() - start_time - paused_duration).count();
+                            if (current_secs_elapsed < 0) {
+                                current_secs_elapsed = 0;
+                            }
+                            if (current_secs_elapsed > 5999) {
+                                current_secs_elapsed = 5999;
+                            }
+                        }
+
+
+                        game_win.clear(sf::Color::White);
+
+
+
+
+
+
+
+                        for (int i = 0; i < rows; i++) {
+                            for (int j = 0; j < cols; j++) {
+                                tile_s.setTexture(tile_revealed);
+                                tile_s.setPosition({j * 32.0f, i * 32.0f});
+                                game_win.draw(tile_s);
+                            }
+                        }
+
+                        //For the mines/flags remaining
+                        int flags_rem = mines_total - flags_count;
+
+                        //When it goes negative
+                        bool neg_flags= flags_rem < 0;
+
+
+
+                        int abs_flags = abs(flags_rem);
+
+                        int hundred_digit = (abs_flags / 100) % 10;
+                        int tens_digit = (abs_flags / 10) % 10;
+
+                        int ones_digit = abs_flags % 10;
+                        float baseY = 32.0f * (rows + 0.5f) + 16.0f;
+
+                        sf::Sprite flag_digit_s(digits);
+
+                        if (neg_flags) {
+                            flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * 10, 0), sf::Vector2i(21, 32)));
+                            flag_digit_s.setPosition({12.0f, baseY});
+                            game_win.draw(flag_digit_s);
+                        }
+
+
+                        float baseX = 0.0f;
+                        //Drawing my first flag digit
+                        if (neg_flags) {
+                            baseX = 33.0f;
+                        } else {
+                            baseX = 12.0f;
+                        }
+
+
+                        //Draws my 3 flag counters in the correct positions
+                        flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * hundred_digit, 0), sf::Vector2i(21, 32)));
+                        flag_digit_s.setPosition({baseX, baseY});
+                        game_win.draw(flag_digit_s);
+
+                        flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * tens_digit, 0), sf::Vector2i(21, 32)));
+                        flag_digit_s.setPosition({baseX + 21.0f, baseY});
+                        game_win.draw(flag_digit_s);
+
+                        flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * ones_digit, 0), sf::Vector2i(21, 32)));
+                        flag_digit_s.setPosition({baseX + 42.0f, baseY});
+                        game_win.draw(flag_digit_s);
+
+                        //calculting my timers
+                        int disp_mins = current_secs_elapsed / 60;
+                        int disp_secs = current_secs_elapsed % 60;
+
+
+                        int first_dig = (disp_mins / 10) % 10;
+                        int second_dig  = disp_mins % 10;
+                        int third_dig = (disp_secs / 10) % 10;
+                        int fourth_dig  = disp_secs % 10;
+
+                        sf::Sprite timer_digit_s(digits);
+
+
+                        //Positioning my timers to where they need to be
+                        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * first_dig, 0), sf::Vector2i(21, 32)));
+                        timer_digit_s.setPosition({cols * 32.0f - 97.0f, baseY});
+                        game_win.draw(timer_digit_s);
+
+                        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * second_dig, 0), sf::Vector2i(21, 32)));
+                        timer_digit_s.setPosition({cols * 32.0f - 76.0f, baseY});
+                        game_win.draw(timer_digit_s);
+
+                        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * third_dig, 0), sf::Vector2i(21, 32)));
+                        timer_digit_s.setPosition({cols * 32.0f - 54.0f, baseY});
+                        game_win.draw(timer_digit_s);
+
+                        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * fourth_dig, 0), sf::Vector2i(21, 32)));
+                        timer_digit_s.setPosition({cols * 32.0f - 33.0f, baseY});
+                        game_win.draw(timer_digit_s);
+
+
+                        if (lost) {
+                            face_sprite.setTexture(lose_face);
+                        } else if (won) {
+                            face_sprite.setTexture(win_face);
+                        }  else {
+                            face_sprite.setTexture(happy_face);
+                        }
+                        game_win.draw(face_sprite);
+
+                        game_win.draw(debug_sprite);
+
+                        pause_play_sprite.setTexture(play_pic);
+
+                        game_win.draw(pause_play_sprite);
+
+                        game_win.draw(board_sprite);
+
+                        game_win.display();
+
+                        show_scores(cols * 16, rows * 16 + 50, player_name);
+
+                        if (toggledPause) {
+                            paused_duration += chrono::duration_cast< chrono::seconds>(clock_t::now() - pause_start_time);
+                            paused = false;
+                            timer_stopped = false;
+                        }
+                    }
+
+                }
+            }
+        }
+
+
+        if (!timer_stopped) {
+            secs_elapsed = chrono::duration_cast<chrono::seconds>(clock_t::now() - start_time - paused_duration).count();
+            if (secs_elapsed < 0) {
+
+                secs_elapsed = 0;
+            }
+            if (secs_elapsed > 5999) {
+
+                secs_elapsed = 5999;
+            }
+        }
+
+
+
+        game_win.clear(sf::Color::White);
+
+        //Game logic for drawing my sprites whether reveled or not
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+                const Tile& t = game_board[i][j];
+                bool showAsRevealed = paused;
+                if (t.shown || showAsRevealed) {
+                    tile_s.setTexture(tile_revealed);
+                } else {
+                    tile_s.setTexture(tile_hidden);
+                }
+                tile_s.setPosition({j * 32.0f, i * 32.0f});
+                game_win.draw(tile_s);
+
+
+                //All the different conditions
+                if (!showAsRevealed) {
+                    if (t.mine) {
+                        if (lost || (t.shown && t.mine) || debug_on) {
+                            mine_sprite.setPosition({j * 32.0f, i * 32.0f});
+                            game_win.draw(mine_sprite);
+                        }
+                    } else if (t.shown && t.value > 0) {
+                        if (t.value >= 1 && t.value <= 8) {
+                            num_s.setTexture(num_textures[t.value]);
+                            num_s.setPosition({j * 32.0f, i * 32.0f});
+                            game_win.draw(num_s);
+                        }
+                    }
+
+                    if (t.flag && !t.shown) {
+                        flag_sprite.setPosition({j * 32.0f, i * 32.0f});
+                        game_win.draw(flag_sprite);
+                    }
+
+                    if (won && t.mine) {
+                        flag_sprite.setPosition({j * 32.0f, i * 32.0f});
+                        game_win.draw(flag_sprite);
+                    }
+                }
+            }
+        }
+
+
+
+        int flags_rem = mines_total - flags_count;
+        bool neg_flags = flags_rem < 0;
+
+
+        int abs_flags = abs(flags_rem);
+        int hundreds_digit = (abs_flags / 100) % 10;
+        int tens_digit = (abs_flags / 10) % 10;
+
+
+        int ones_digit = abs_flags % 10;
+        float baseY = 32.0f * (rows + 0.5f) + 16.0f;
+
+        sf::Sprite flag_digit_s(digits);
+
+        if (neg_flags) {
+            flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * 10, 0), sf::Vector2i(21, 32)));
+
+            flag_digit_s.setPosition({12.0f, baseY});
+
+            game_win.draw(flag_digit_s);
+        }
+
+        float baseX = 0.0f;
+        //Drawing my first flag digit
+        if (neg_flags) {
+            baseX = 33.0f;
+        } else {
+            baseX = 12.0f;
+        }
+
+        flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * hundreds_digit, 0), sf::Vector2i(21, 32)));
+
+        flag_digit_s.setPosition({baseX, baseY});
+
+        game_win.draw(flag_digit_s);
+
+        flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * tens_digit, 0), sf::Vector2i(21, 32)));
+
+        flag_digit_s.setPosition({baseX + 21.0f, baseY});
+
+        game_win.draw(flag_digit_s);
+
+        flag_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * ones_digit, 0), sf::Vector2i(21, 32)));
+
+        flag_digit_s.setPosition({baseX + 42.0f, baseY});
+
+        game_win.draw(flag_digit_s);
+
+        int disp_mins = secs_elapsed / 60;
+
+        int disp_secs = secs_elapsed % 60;
+
+        int minute_ten_digit = (disp_mins / 10) % 10;
+
+        int minute_ones_digit = disp_mins % 10;
+
+        int single_digit_ten=(disp_secs / 10) % 10;
+
+        int single_digit_one_digit = disp_secs % 10;
+
+        sf::Sprite timer_digit_s(digits);
+
+        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * minute_ten_digit, 0), sf::Vector2i(21, 32)));
+        timer_digit_s.setPosition({cols * 32.0f - 97.0f, baseY});
+        game_win.draw(timer_digit_s);
+
+        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * minute_ones_digit, 0), sf::Vector2i(21, 32)));
+        timer_digit_s.setPosition({cols * 32.0f - 76.0f, baseY});
+        game_win.draw(timer_digit_s);
+
+        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * single_digit_ten, 0), sf::Vector2i(21, 32)));
+        timer_digit_s.setPosition({cols * 32.0f - 54.0f, baseY});
+        game_win.draw(timer_digit_s);
+
+        timer_digit_s.setTextureRect(sf::IntRect(sf::Vector2i(21 * single_digit_one_digit, 0), sf::Vector2i(21, 32)));
+        timer_digit_s.setPosition({cols * 32.0f - 33.0f, baseY});
+        game_win.draw(timer_digit_s);
+
+        if (lost) {
+            face_sprite.setTexture(lose_face);
+        }
+        else if (won) {
+            face_sprite.setTexture(win_face);
+        }
+        else {
+            face_sprite.setTexture(happy_face);
+        }
+        game_win.draw(face_sprite);
+
+        if (paused) {
+            pause_play_sprite.setTexture(play_pic);
+        }
+        else {
+            pause_play_sprite.setTexture(pause_pic);
+        }
+
+        game_win.draw(debug_sprite);
+        game_win.draw(pause_play_sprite);
+        game_win.draw(board_sprite);
+
+        game_win.display();
+    }
+}
+
+void introduction(int window_width, int window_height, int rows, int cols, int mines) {
+    sf::RenderWindow intro_win(sf::VideoMode({static_cast<unsigned>(window_width), static_cast<unsigned>(window_height)}),"Minesweeper");
+
+
+    sf::Font font;
+    if (!font.openFromFile("files/font.ttf")) {
+        return;
+    }
+
+    string name_in;
+    const int max_len = 10;
+    string name_display;
+
+    auto cursor_timer= chrono::steady_clock::now();
+
+    bool cursor_vis = true;
+
+    //Wanted to add a blinker cuz i thought it was cool
+    const chrono::milliseconds blink_rate(500);
+
+
+    //Welcome Window
+    sf::Text welcome(font, "WELCOME TO MINESWEEPER!");
+    welcome.setCharacterSize(24);
+    welcome.setStyle(sf::Text::Underlined | sf::Text::Bold);
+    welcome.setFillColor(sf::Color::White);
+    setText(welcome, window_width / 2.0f, (window_height / 2.0f) - 150.0f);
+
+    sf::Text prompt(font, "Enter your name:");
+    prompt.setCharacterSize(20);
+    prompt.setStyle(sf::Text::Bold);
+    prompt.setFillColor(sf::Color::White);
+    setText(prompt, window_width / 2.0f, (window_height / 2.0f) - 75.0f);
+
+    sf::Text name_txt(font);
+    name_txt.setCharacterSize(18);
+    name_txt.setStyle(sf::Text::Bold);
+    name_txt.setFillColor(sf::Color::Yellow);
+    setText(name_txt, (window_width / 2.0f), (window_height / 2.0f) - 45.0f);
+
+
+    while (intro_win.isOpen()) {
+        while (const  optional event = intro_win.pollEvent()) {
+            if (event->is<sf::Event::Closed>()) {
+                intro_win.close();
+            }
+
+            if (const auto* textEntered = event->getIf<sf::Event::TextEntered>()) {
+                unsigned int code = textEntered->unicode;
+
+                //Backspace character
+                if (code == '\b') {
+                    if (!name_in.empty()) {
+                        name_in.pop_back();
+                    }
+                } else if (code == '\r' || code == '\n') {
+                    if (!name_in.empty()) {intro_win.close();play(window_width, window_height, rows, cols, mines, name_in);
+                        return;
+                    }
+                } else {
+                    char chr = static_cast<char>(code);
+                    if (isalpha(static_cast<unsigned char>(chr)) && static_cast<int>(name_in.length()) < max_len) {
+
+                        if (name_in.empty()) {
+                            name_in += static_cast<char>(toupper(static_cast<unsigned char>(chr)));
+                        } else {
+                            name_in += static_cast<char>(tolower(static_cast<unsigned char>(chr)));
+                        }
+
+                        cursor_timer = chrono::steady_clock::now();
+                        cursor_vis = true;
+                    }
+                }
+                name_display = name_in;
+            }
+        }
+
+        auto now_time= chrono::steady_clock::now();
+        auto elapsed_time =chrono::duration_cast< chrono::milliseconds>(now_time - cursor_timer);
+
+        if (elapsed_time >= blink_rate) {
+            cursor_vis = !cursor_vis;
+            cursor_timer = now_time;
+        }
+
+        string final_display = name_display;
+        if (cursor_vis && static_cast<int>(name_in.length()) < max_len) {
+            final_display += "|";
+        }
+
+        name_txt.setString(final_display);
+        setText(name_txt, (window_width / 2.0f), (window_height / 2.0f) - 45.0f);
+
+        intro_win.clear(sf::Color::Blue);
+
+        intro_win.draw(welcome);
+
+        intro_win.draw(prompt);
+
+        intro_win.draw(name_txt);
+
+
+        intro_win.display();
+    }
+}
+
+int main() {
+     vector< string> config_data;
+     string line;
+     ifstream config_file("files/config.cfg");
+
+    if (!config_file.is_open()) {
+         cerr << "Error: Can't open config.cfg bruh" <<  endl;
+        return -1;
+    }
+
+    for (int i = 0; i < 3; ++i) {
+        if (getline(config_file, line)) {
+            config_data.push_back(line);
+        } else {
+            cerr << "Error: Config.cfg format is bad. Need 3 lines pleeeease." <<  endl;
+            return -1;
+        }
+    }
+    config_file.close();
+
+    int cols = 0, rows = 0, mines = 0;
+    try {
+        cols=stoi(config_data[0]);
+        rows=stoi(config_data[1]);
+        mines=stoi(config_data[2]);
+    } catch (const invalid_argument& ia) {
+         cerr << "Error:    That is the wrong number in config.cfg: " << ia.what() << endl;
+        return -1;
+    } catch (const out_of_range& oor) {
+         cerr << "Error: Number too  big in config.cfg: " << oor.what() << endl;
+        return -1;
+    }
+
+    if (cols < 22 || rows < 16) {
+         cerr << "Error: Board size must be at least 22x16."<< endl;
+        return -1;
+    }
+
+    if (mines < 0 || mines > cols * rows) {
+         cerr << "Error: Bad mine count in config.cfg." <<  endl;
+        return -1;
+    }
+
+    const int window_width = cols * 32;
+    const int window_height = rows * 32 + 100;
+
+    introduction(window_width, window_height, rows, cols, mines);
+
+    return 0;
+}
